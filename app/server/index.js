@@ -19,6 +19,8 @@ const BOOKING_SELECT = `
   JOIN rooms r ON r.id = b.room_id
 `;
 
+const PORT = Number(process.env.PORT) || 5191;
+
 createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   if (request.method === 'GET' && url.pathname === '/api/rooms') {
@@ -88,9 +90,27 @@ createServer(async (request, response) => {
     if (clash) {
       return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
     }
-    db.prepare('UPDATE bookings SET start_time = ?, end_time = ? WHERE id = ?').run(startTime, endTime, id);
-    const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
+    let newId;
+    db.exec('BEGIN');
+    try {
+      const updated = db
+        .prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL')
+        .run(new Date().toISOString(), id);
+      if (updated.changes === 0) {
+        db.exec('ROLLBACK');
+        return send(response, 404, {error: 'Không tìm thấy'});
+      }
+      const inserted = db
+        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(existing.room_id, existing.owner, existing.title, existing.date, startTime, endTime);
+      newId = Number(inserted.lastInsertRowid);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
     return send(response, 200, {ok: true, booking});
   }
   return send(response, 404, {error: 'Không tìm thấy'});
-}).listen(5191, () => console.log('API: http://localhost:5191'));
+}).listen(PORT, () => console.log(`API: http://localhost:${PORT}`));

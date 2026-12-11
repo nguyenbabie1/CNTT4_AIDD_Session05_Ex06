@@ -1,0 +1,42 @@
+# Bằng chứng SAU KHI SỬA (kiểm chứng cả đổi giờ thành công & đổi sang giờ bị trùng trên ex06/app)
+
+## 1. Danh sách trước khi đổi giờ — GET /api/bookings
+[{"id":1,"roomId":1,"roomName":"Phòng Sen","owner":"Nam","title":"Họp nhóm tuần","date":"2026-12-14","startTime":"09:00","endTime":"10:00"},{"id":3,"roomId":2,"roomName":"Phòng Trúc","owner":"Hà","title":"Phỏng vấn","date":"2026-12-14","startTime":"13:30","endTime":"14:30"},{"id":2,"roomId":3,"roomName":"Phòng Mai","owner":"Nam","title":"Demo cho khách","date":"2026-12-15","startTime":"14:00","endTime":"15:30"}]
+
+## 2. Kịch bản 1 — Đổi giờ thành công (09:00–10:00 -> 10:30–11:30)
+PATCH /api/bookings/1/reschedule {"startTime":"10:30","endTime":"11:30"}
+=> HTTP 200:
+{"ok":true,"booking":{"id":4,"roomId":1,"roomName":"Phòng Sen","owner":"Nam","title":"Họp nhóm tuần","date":"2026-12-14","startTime":"10:30","endTime":"11:30"}}
+
+## 3. Kiểm tra danh sách sau đổi giờ — GET /api/bookings?owner=Nam
+[{"id":4,"roomId":1,"roomName":"Phòng Sen","owner":"Nam","title":"Họp nhóm tuần","date":"2026-12-14","startTime":"10:30","endTime":"11:30"},{"id":2,"roomId":3,"roomName":"Phòng Mai","owner":"Nam","title":"Demo cho khách","date":"2026-12-15","startTime":"14:00","endTime":"15:30"}]
+-> Chỉ hiện dòng mới id = 4 (10:30–11:30); dòng cũ id = 1 (09:00–10:00) không còn hiển thị.
+
+## 4. Thử đổi giờ lại dòng cũ id = 1 đã bị hủy
+PATCH /api/bookings/1/reschedule {"startTime":"11:00","endTime":"12:00"}
+=> HTTP 404
+
+## 5. Kịch bản 2 — Đổi sang khung giờ bị trùng
+- Tạo thêm lịch ở Phòng Sen (roomId = 1), ngày 2026-12-14, giờ 15:00–16:00:
+  POST /api/bookings => HTTP 201 {"ok":true} (tạo dòng id = 5)
+- Thử đổi giờ lịch id = 4 sang 15:30–16:30 (trùng với id = 5):
+  PATCH /api/bookings/4/reschedule {"startTime":"15:30","endTime":"16:30"}
+  => HTTP 409 {"error":"Phòng đã có người đặt trong giờ này"}
+- Thử gửi khung giờ không hợp lệ (endTime <= startTime):
+  PATCH /api/bookings/4/reschedule {"startTime":"12:00","endTime":"11:00"}
+  => HTTP 400
+
+## 6. Dữ liệu cuối cùng trong SQLite — `npm run show:bookings`
+┌─────────┬────┬─────────┬───────┬──────────────────┬──────────────┬────────────┬──────────┬────────────────────────────┐
+│ (index) │ id │ room_id │ owner │ title            │ date         │ start_time │ end_time │ cancelled_at               │
+├─────────┼────┼─────────┼───────┼──────────────────┼──────────────┼────────────┼──────────┼────────────────────────────┤
+│ 0       │ 1  │ 1       │ 'Nam' │ 'Họp nhóm tuần'  │ '2026-12-14' │ '09:00'    │ '10:00'  │ '2026-12-11T08:55:31.256Z' │
+│ 1       │ 2  │ 3       │ 'Nam' │ 'Demo cho khách' │ '2026-12-15' │ '14:00'    │ '15:30'  │ null                       │
+│ 2       │ 3  │ 2       │ 'Hà'  │ 'Phỏng vấn'      │ '2026-12-14' │ '13:30'    │ '14:30'  │ null                       │
+│ 3       │ 4  │ 1       │ 'Nam' │ 'Họp nhóm tuần'  │ '2026-12-14' │ '10:30'    │ '11:30'  │ null                       │
+│ 4       │ 5  │ 1       │ 'Ha'  │ 'Hop khach hang' │ '2026-12-14' │ '15:00'    │ '16:00'  │ null                       │
+└─────────┴────┴─────────┴───────┴──────────────────┴──────────────┴────────────┴──────────┴────────────────────────────┘
+
+Kết luận:
+- [PASS] Kịch bản đổi giờ thành công: số dòng tăng thêm 1 (từ 3 lên 4 trước khi thêm dòng test trùng), dòng cũ id = 1 giữ nguyên 09:00–10:00 kèm timestamp ở `cancelled_at`, dòng mới id = 4 có giờ 10:30–11:30 và `cancelled_at = null`.
+- [PASS] Kịch bản đổi sang giờ trùng: trả HTTP 409, số dòng không tăng thêm, dòng id = 4 vẫn giữ nguyên 10:30–11:30 và `cancelled_at` vẫn là null (không bị hủy nhầm).
